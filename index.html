@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>dykspe_bot // POLYMARKET BOT</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0d17'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23a855f7' font-family='monospace' font-weight='bold' font-size='16'%3EOT%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="terminal-shell">
+    <!-- TOP HEADER BAR -->
+    <header class="top-header">
+      <div class="brand-group">
+        <div class="brand-badge">OT</div>
+        <div class="brand-text">
+          <div class="brand-kicker">
+            <span class="dot-live"></span>
+            <span>HFT DIRECTIONAL + DYNAMIC HEDGE · UP - DOWN</span>
+            <span class="pill-purple">CRYPTO 5M / 15M · BTC ETH SOL SUI</span>
+          </div>
+          <div class="brand-title-row">
+            <h1 class="brand-title"><span class="brand-accent">dykspe_bot</span> <span class="slash">//</span> POLYMARKET BOT</h1>
+          </div>
+          <div class="brand-sub">HFT DIRECTIONAL · FLIP TO OPPOSITE SIDE · VOLATILITY HARVESTING</div>
+        </div>
+      </div>
+
+      <div class="header-metrics">
+        <div class="hm-item">
+          <span class="hm-label">SESSION</span>
+          <span class="hm-value dim-bright" id="hdr-session">24 NOV 2026</span>
+        </div>
+        <div class="hm-item">
+          <span class="hm-label">BTC <span class="tag-green">MARK</span></span>
+          <span class="hm-value" id="hdr-btc-mark">$60,668</span>
+        </div>
+        <div class="hm-item">
+          <span class="hm-label">SIDE RATIO</span>
+          <span class="hm-value" id="hdr-side-ratio">36.33%</span>
+        </div>
+        <div class="hm-item">
+          <span class="hm-label">FAIR UP</span>
+          <span class="hm-value" id="hdr-fair-up">72¢</span>
+        </div>
+        <div class="hm-item">
+          <span class="hm-label">DIRECTIONAL</span>
+          <span class="hm-value" id="hdr-directional">63.67%</span>
+        </div>
+        <div class="hm-item clock-col">
+          <div class="hm-clock" id="hdr-clock">13:08:14 EET</div>
+          <div class="hm-winrate-row">
+            <span class="badge-red-mini" id="hdr-winrate-badge">61.4%</span>
+            <span class="hm-label">WIN RATE</span>
+            <button id="btn-pause" class="hud-ctrl-btn" title="Pause / Resume simulation">❚❚</button>
+            <button id="btn-speed" class="hud-ctrl-btn" title="Toggle simulation speed">1×</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- LIVE FEED TICKER BAR -->
+    <div class="ticker-bar">
+      <div class="ticker-badge">
+        <span class="pulse-dot"></span> LIVE FEED
+      </div>
+      <div class="ticker-viewport">
+        <div class="ticker-track" id="top-ticker-track"></div>
+      </div>
+    </div>
+
+    <!-- MAIN DASHBOARD BODY -->
+    <main class="dashboard-main" id="dashboard-main">
+      <!-- ROW 1: WALLET + MODEL-BOOK/ASK CURVE + INVENTORY PHASE PORTRAIT -->
+      <section class="row-top">
+        <!-- COL 1: WALLET + PNL EXCURSION -->
+        <div class="panel panel-wallet">
+          <div class="panel-header">
+            <span class="ph-title"><span class="ph-dot"></span> WALLET · 0X7A9F···4E21C0</span>
+            <span class="ph-meta-dim">0x7a9f···4e21c0 · dykspe_bot</span>
+            <span class="pill-live-purple">LIVE</span>
+          </div>
+
+          <div class="wallet-hero">
+            <div class="wallet-pnl-label">ALL-TIME PNL</div>
+            <div class="wallet-pnl-value" id="wallet-pnl">+$318,450.00</div>
+            <div class="wallet-pnl-sub">
+              <span class="green-tri">▲</span> AVG <strong id="wallet-avg">$68.89</strong> · MED <strong id="wallet-med">$23.53</strong>
+            </div>
+
+            <div class="wallet-kpi-grid">
+              <div class="wkpi">
+                <span class="wkpi-l">TRADES / HR</span>
+                <span class="wkpi-v" id="wallet-tph">84.2</span>
+              </div>
+              <div class="wkpi">
+                <span class="wkpi-l">WIN RATE</span>
+                <span class="wkpi-v green" id="wallet-wr">61.4%</span>
+              </div>
+              <div class="wkpi">
+                <span class="wkpi-l">AVG HOLD</span>
+                <span class="wkpi-v" id="wallet-hold">3M 33S</span>
+              </div>
+            </div>
+
+            <div class="wallet-side-bar">
+              <span class="wsb-label">SMALLER / LARGER SIDE</span>
+              <span class="wsb-val" id="wallet-side-ratio">36.33%</span>
+              <span class="badge-flip">FLIP</span>
+            </div>
+          </div>
+
+          <div class="excursion-box">
+            <div class="sub-header">
+              <span><span class="ph-dot cyan"></span> PNL EXCURSION · PEAK / TROUGH</span>
+              <span class="live-green">● LIVE</span>
+            </div>
+            <div class="excursion-body">
+              <div class="excursion-canvas-wrap">
+                <canvas id="cv-excursion"></canvas>
+              </div>
+              <div class="excursion-stats">
+                <div class="es-block">
+                  <span class="es-l">SESSION PEAK</span>
+                  <span class="es-v green" id="exc-peak">+$127.74</span>
+                </div>
+                <div class="es-block">
+                  <span class="es-l">SESSION TROUGH</span>
+                  <span class="es-v" id="exc-trough">+$0.00</span>
+                </div>
+                <div class="es-block">
+                  <span class="es-l">MAX DD</span>
+                  <span class="es-v dim" id="exc-dd">-$14.20</span>
+                </div>
+              </div>
+            </div>
+            <div class="excursion-footer">
+              <span>PNL CHANGE / 15S</span>
+              <span id="exc-delta">+$19.42</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- COL 2: MODEL-BOOK OPPORTUNITIES + WHERE A BUY LANDS -->
+        <div class="col-mid-top">
+          <div class="panel panel-model-book">
+            <div class="panel-header">
+              <span class="ph-title"><span class="ph-dot"></span> MODEL-BOOK OPPORTUNITIES</span>
+              <span class="ph-meta-dim">EDGE BANDS · DYNAMIC FLIP TRIGGER</span>
+            </div>
+            <div class="model-book-body">
+              <div class="mb-canvas-wrap">
+                <canvas id="cv-model-book"></canvas>
+              </div>
+              <div class="mb-sidebar">
+                <div class="mbs-head">SIDE RATIO</div>
+                <div class="mbs-card">
+                  <span class="mbs-l">SMALLER / LARGER</span>
+                  <span class="mbs-v" id="mb-side">36.33%</span>
+                </div>
+                <div class="mbs-card">
+                  <span class="mbs-l">DIRECTIONAL REM.</span>
+                  <span class="mbs-v" id="mb-dir">63.67%</span>
+                </div>
+                <div class="mbs-card">
+                  <span class="mbs-l">WIN RATE</span>
+                  <span class="mbs-v green" id="mb-wr">61.4%</span>
+                </div>
+                <div class="mbs-foot" id="mb-rate">84.2 / HR</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel panel-ask-curve">
+            <div class="panel-header">
+              <span class="ph-title"><span class="ph-dot"></span> WHERE A BUY LANDS · ASK CURVE</span>
+              <span class="ph-meta-red" id="ask-header-tag">FLIPS · +4.2¢ EDGE</span>
+            </div>
+            <div class="ask-top-row">
+              <div class="ask-market-left">
+                <span class="ask-sym" id="ask-sym">SOL 5M UP</span>
+                <span class="pill-purple-sm">FAIR P &gt; ASK = BUY</span>
+                <span class="ph-meta-dim">CUMULATIVE ASK DEPTH</span>
+              </div>
+              <div class="ask-price-right">
+                <span class="ph-meta-dim">SHARE PRICE</span>
+                <span class="ask-price-val" id="ask-price">54.7¢</span>
+              </div>
+            </div>
+            <div class="ask-canvas-wrap">
+              <canvas id="cv-ask-curve"></canvas>
+              <div class="ask-overlay-table">
+                <div class="aot-head"><span>ZONE LED</span><span>EARLY</span><span>NOW</span><span>LATE</span></div>
+                <div class="aot-row"><span>EARLY DEPTH</span><span class="green" id="ask-d1">1.4K SHARES</span><span class="amber">PRICE +0.0%</span></div>
+                <div class="aot-row active"><span>● NOW · $625.0K</span><span class="green" id="ask-d2">114 SHARES</span><span class="amber">PRICE +0.4%</span></div>
+                <div class="aot-row"><span>LATE DEPTH</span><span class="green" id="ask-d3">64 SHARES</span><span class="amber">PRICE +0.8%</span></div>
+              </div>
+              <div class="ask-note-top" id="ask-note-top">
+                FLIP: 0.47 VS ASK 0.54 → NO EDGE | SIGNAL FLIPS → BUY OPPOSITE<br/>
+                SMALLER / LARGER SIDE 36.33% · DIRECTIONAL REMAINDER 63.67%
+              </div>
+            </div>
+            <div class="ask-footer" id="ask-footer">
+              IF BOUGHT NOW: 688 AT $633.3K IN · 115 SHARES · AVG 54.4¢ · PRICE +0.4% · MEDIAN $23.53
+            </div>
+          </div>
+        </div>
+
+        <!-- COL 3: INVENTORY PHASE PORTRAIT -->
+        <div class="panel panel-phase">
+          <div class="panel-header">
+            <span class="ph-title"><span class="ph-dot"></span> INVENTORY PHASE PORTRAIT</span>
+            <span class="ph-meta-dim" id="phase-mkt-tag">ETH 15M</span>
+          </div>
+          <div class="phase-canvas-wrap">
+            <canvas id="cv-phase"></canvas>
+          </div>
+          <div class="phase-stats">
+            <div class="phase-net-label">net directional value</div>
+            <div class="phase-net-value" id="phase-net-val">UP $205.74</div>
+            <div class="phase-kv-list">
+              <div class="pkv"><span>max residual</span><span class="red" id="phase-max-res">ETH 15M $233.30</span></div>
+              <div class="pkv"><span>directional remainder</span><span class="bright" id="phase-dir-rem">63.67%</span></div>
+              <div class="pkv"><span>smaller / larger side</span><span class="bright" id="phase-side">36.33%</span></div>
+              <div class="pkv"><span>example cheap set</span><span class="bright" id="phase-cheap">$0.8793</span></div>
+            </div>
+            <div class="phase-legend">
+              center = matched inventory · ring = flip to other side
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ROW 2: NEURAL SHELL TORUS + (LIVE TRADES / QUANT METRICS) -->
+      <section class="row-mid" id="row-mid">
+        <!-- SVG SYNAPTIC BRIDGE LAYER connecting Torus -> Live Trades -->
+        <svg class="synaptic-overlay" id="synaptic-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+
+        <!-- LEFT: NEURAL SHELL · FAIR-P TORUS -->
+        <div class="panel panel-torus" id="panel-torus">
+          <div class="panel-header">
+            <span class="ph-title"><span class="ph-dot cyan"></span> NEURAL SHELL · FAIR-P TORUS</span>
+            <span class="ph-meta-dim" id="torus-spin-readout">SPIN 239.5° · AXIS LOCK</span>
+          </div>
+          <div class="torus-stage" id="torus-stage">
+            <canvas id="cv-torus"></canvas>
+            <div class="torus-top-meta">
+              <div class="ttm-title">FAIR-P TORUS</div>
+              <div class="ttm-sub">3,200 SYNAPTIC FILAMENTS · DRAG TO ORBIT</div>
+            </div>
+            <div class="torus-callout" id="torus-callout">
+              <div class="tc-head">[FAIR-P SCAN · ETH 15M]</div>
+              <div class="tc-val">UP FAIR 0.48 &gt; ASK 0.43 <span class="green">(+5.5¢)</span></div>
+            </div>
+            <div class="torus-bottom-hud" id="torus-bottom-hud">
+              <div class="tbh-line1" id="tbh-line1">SIGNAL #46244 | ETH 15M | UP CHEAP +2.9¢ | T-829S</div>
+              <div class="tbh-line2" id="tbh-line2">INVENTORY UP 120 · DN 0 SH | MATCHED 0 | HOLD : RE-CHECK</div>
+            </div>
+            <div class="torus-footer-note">
+              AVG $68.89 / MED $23.53 · BTC ETH SOL SUI · 5M / 15M · SMALLER / LARGER SIDE 36.33% · DIRECTIONAL REMAINDER 63.67% · 84.2 TRADES / HR
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT STACK: LIVE TRADES + QUANT METRICS -->
+        <div class="col-mid-right">
+          <!-- LIVE TRADES -->
+          <div class="panel panel-trades" id="panel-trades">
+            <div class="panel-header">
+              <span class="ph-title"><span class="ph-dot green"></span> LIVE TRADES · CRYPTO 5M / 15M · UP / DOWN</span>
+              <span class="ph-meta-dim" id="trades-count-meta">FILL STREAM · AUTO-MATCH</span>
+            </div>
+            <div class="trades-list" id="trades-list"></div>
+          </div>
+
+          <!-- QUANT METRICS · INVENTORY & HEDGE -->
+          <div class="panel panel-quant">
+            <div class="panel-header">
+              <span class="ph-title"><span class="ph-dot"></span> QUANT METRICS · INVENTORY &amp; HEDGE</span>
+              <span class="ph-meta-dim">5M SPOT/PERP MICROSTRUCTURE · IV VS RV</span>
+            </div>
+            <div class="quant-top-grid">
+              <div class="quant-candle-wrap">
+                <div class="micro-bar-header">
+                  <span class="bright">BTC/USD · 5M</span>
+                  <span id="candle-ohlc" class="dim">O 60,674.00 H 60,732.00 L 60,631.00 C 60,668.00</span>
+                  <span class="green">VWAP</span>
+                  <span class="amber">EMA9</span>
+                </div>
+                <div class="canvas-fill-wrap"><canvas id="cv-candles"></canvas></div>
+              </div>
+              <div class="quant-book-wrap">
+                <div class="micro-bar-header">
+                  <span>BOOK DEPTH / INVENTORY</span>
+                  <span class="green">BID/ASK</span>
+                </div>
+                <div class="canvas-fill-wrap"><canvas id="cv-orderbook"></canvas></div>
+              </div>
+            </div>
+
+            <div class="quant-vol-section">
+              <div class="micro-bar-header">
+                <span>BOOK-IMPLIED σ vs MODEL (REALIZED) σ · % PER 5M · BUYS WHERE THEY DISAGREE</span>
+                <span class="amber">REGIME: CHOP</span>
+                <span>IV - RV</span>
+              </div>
+              <div class="quant-vol-canvas-wrap">
+                <canvas id="cv-vol-divergence"></canvas>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ROW 3: EDGE SIGNIFICANCE + BTC PROFILE + FILL ARRIVAL -->
+      <section class="row-bot">
+        <!-- LEFT: EDGE SIGNIFICANCE (2x2 GRID) -->
+        <div class="panel panel-edge-sig">
+          <div class="panel-header">
+            <span class="ph-title"><span class="ph-dot"></span> EDGE SIGNIFICANCE · SEQUENTIAL TESTS PER MARKET</span>
+            <span class="ph-meta-dim">BAYESIAN POSTERIOR · CUSUM · BOOTSTRAP B=700</span>
+          </div>
+          <div class="edge-sig-grid">
+            <div class="esg-cell">
+              <div class="esg-head">
+                <span>POSTERIOR · MEAN PNL PER MARKET</span>
+                <span class="green" id="stat-post-prob">P(μ&gt;0) 99.9%</span>
+              </div>
+              <div class="esg-canvas-wrap"><canvas id="cv-posterior"></canvas></div>
+              <div class="esg-foot">
+                <span>MARKETS <strong id="stat-markets">648</strong></span>
+                <span>WIN RATE <strong class="green" id="stat-wr">61.4%</strong></span>
+              </div>
+            </div>
+
+            <div class="esg-cell">
+              <div class="esg-head">
+                <span>PNL · HEDGE vs DIRECTIONAL-ONLY · LAST 22 MKTS</span>
+                <span class="bright" id="stat-sr-top">SR +3.93</span>
+              </div>
+              <div class="esg-canvas-wrap"><canvas id="cv-hedge-pnl"></canvas></div>
+              <div class="esg-foot">
+                <span>DRAWDOWN REDUCTION · ROLL 10</span>
+                <span class="green">DD -74% · COST $3.26</span>
+              </div>
+            </div>
+
+            <div class="esg-cell">
+              <div class="esg-head">
+                <span>CUSUM · EDGE-LOSS DETECTOR · k=0.2 h=5.0</span>
+                <span class="amber" id="stat-cusum-s">S 0.78</span>
+              </div>
+              <div class="esg-canvas-wrap"><canvas id="cv-cusum"></canvas></div>
+              <div class="esg-foot">
+                <span>H0: STATIONARY EDGE · NO DRIFT ALARM</span>
+                <span class="green" id="stat-cusum-ok">OK</span>
+              </div>
+            </div>
+
+            <div class="esg-cell">
+              <div class="esg-head">
+                <span>BOOTSTRAP SHARPE · LAST 40 MARKETS · B=700</span>
+                <span class="bright" id="stat-boot-sr">SR 0.318</span>
+              </div>
+              <div class="esg-canvas-wrap"><canvas id="cv-bootstrap"></canvas></div>
+              <div class="esg-foot-grid">
+                <div><span>95% CI</span><strong id="stat-boot-ci">-0.032 ~ 0.534</strong></div>
+                <div><span>P(SR &gt; 0)</span><strong class="green">99.1%</strong></div>
+                <div><span>p-val</span><strong>0.033</strong></div>
+                <div><span>SKEW / KURT</span><strong>0.32 / 3.0</strong></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- MIDDLE: BTC PROFILE · TIME AT PRICE -->
+        <div class="panel panel-btc-profile">
+          <div class="panel-header">
+            <span class="ph-title"><span class="ph-dot"></span> BTC PROFILE · TIME AT PRICE</span>
+            <span class="live-amber">● LIVE</span>
+          </div>
+          <div class="btc-price-duo">
+            <div>
+              <div class="bpd-label">BTC MARK</div>
+              <div class="bpd-val blue" id="prof-btc-mark">$60,669</div>
+            </div>
+            <div class="right-align">
+              <div class="bpd-label">SPOT INDEX</div>
+              <div class="bpd-val" id="prof-spot-idx">$60,695</div>
+            </div>
+          </div>
+
+          <div class="bpd-subhead">
+            <span>QUOTE OCCUPANCY / PRICE BINS</span>
+            <span>5M WINDOW</span>
+          </div>
+          <div class="occupancy-bars" id="occupancy-bars"></div>
+
+          <div class="tick-table-head">
+            <span>ELAPSED</span>
+            <span>TICK</span>
+            <span>MARK USD</span>
+          </div>
+          <div class="tick-table-body" id="tick-table-body"></div>
+
+          <div class="btc-prof-footer">
+            <span>BIN WIDTH $5</span>
+            <span class="amber" id="prof-basis">MARK - SPOT -$26</span>
+          </div>
+        </div>
+
+        <!-- RIGHT: FILL ARRIVAL · EDGE BUYS -->
+        <div class="panel panel-fill-arrival">
+          <div class="panel-header">
+            <span class="ph-title"><span class="ph-dot"></span> FILL ARRIVAL · EDGE BUYS</span>
+            <span class="ph-meta-dim">● CRYPTO 5M / 15M</span>
+          </div>
+
+          <div class="heatmap-container">
+            <div class="heatmap-grid" id="fill-heatmap"></div>
+            <div class="heatmap-axis">
+              <span>-5m</span>
+              <span>edge intensity</span>
+              <span>now</span>
+            </div>
+          </div>
+
+          <div class="fill-rate-block">
+            <div class="frb-label">BUY fills · active time</div>
+            <div class="frb-vals">
+              <span id="fill-per-min">1.40/MIN</span>
+              <span id="fill-per-hr">84.2/HR</span>
+            </div>
+          </div>
+
+          <div class="fill-kv-list">
+            <div class="fkv"><span>avg fill</span><strong id="f-avg-fill">$68.89</strong></div>
+            <div class="fkv"><span>median fill</span><strong id="f-med-fill">$23.53</strong></div>
+            <div class="fkv"><span>avg hold</span><strong id="f-avg-hold">3m 33s</strong></div>
+            <div class="fkv"><span>directional remainder</span><strong id="f-dir-rem">63.67%</strong></div>
+            <div class="fkv"><span>example cheap set</span><strong id="f-cheap-set">$0.8793</strong></div>
+            <div class="fkv"><span>win rate</span><strong class="green" id="f-win-rate">61.4%</strong></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- BOTTOM STATUS BAR -->
+    <footer class="bottom-status-bar">
+      <div class="status-track" id="bottom-status-track"></div>
+    </footer>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
