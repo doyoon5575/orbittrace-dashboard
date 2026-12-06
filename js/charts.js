@@ -380,41 +380,61 @@ export class ChartsSuite {
     ctx.fillText('size →', w - padR - 36, padT + ch - 3);
   }
 
-  // 5. BTC/USD 5M CANDLESTICKS + BOLLINGER + VOLUME + RSI
+  // 5. BTC/USD 5M CANDLESTICKS + REAL BOLLINGER(20) + VWAP + EMA9 + RSI(14)
   drawCandles(eng) {
     const p = prepCanvas(this.cv.candles);
     if (!p) return;
     const { ctx, w, h } = p;
-    const padL = 4, padR = 42, padT = 4;
+    const candles = eng.candles;
+    if (!candles || candles.length < 2) {
+      ctx.fillStyle = '#687399';
+      ctx.font = '9px "JetBrains Mono", monospace';
+      ctx.fillText('LOADING BINANCE 5M KLINES...', 12, h * 0.5);
+      return;
+    }
+
+    const padL = 4, padR = 52, padT = 4;
     const priceH = h * 0.68;
     const volH = h * 0.14;
     const rsiTop = priceH + volH + 4;
     const rsiH = Math.max(12, h - rsiTop - 2);
     const cw = w - padL - padR;
 
-    const candles = eng.candles;
+    // Real 20-period Bollinger Bands
+    const bbUpper = [];
+    const bbLower = [];
+    for (let i = 0; i < candles.length; i++) {
+      const start = Math.max(0, i - 19);
+      const slice = candles.slice(start, i + 1);
+      const mean = slice.reduce((s, c) => s + c.c, 0) / slice.length;
+      const variance = slice.reduce((s, c) => s + (c.c - mean) ** 2, 0) / slice.length;
+      const std = Math.sqrt(variance);
+      bbUpper.push(mean + 2 * std);
+      bbLower.push(mean - 2 * std);
+    }
+
     let minP = Infinity, maxP = -Infinity, maxV = 1;
-    candles.forEach(c => {
+    candles.forEach((c, i) => {
       if (c.l < minP) minP = c.l;
       if (c.h > maxP) maxP = c.h;
+      if (bbLower[i] < minP) minP = bbLower[i];
+      if (bbUpper[i] > maxP) maxP = bbUpper[i];
       if (c.v > maxV) maxV = c.v;
     });
     const span = Math.max(15, maxP - minP);
     const mapY = (v) => padT + ((maxP - v) / span) * (priceH - padT - 4);
     const stepX = cw / candles.length;
 
-    // Bollinger-like translucent violet envelope
+    // Real Bollinger(20, 2) translucent envelope
     ctx.beginPath();
-    candles.forEach((c, i) => {
+    candles.forEach((_, i) => {
       const x = padL + (i + 0.5) * stepX;
-      const y = mapY(Math.min(maxP, (c.h + c.c) * 0.5 + span * 0.14));
+      const y = mapY(bbUpper[i]);
       if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     });
     for (let i = candles.length - 1; i >= 0; i--) {
-      const c = candles[i];
       const x = padL + (i + 0.5) * stepX;
-      const y = mapY(Math.max(minP, (c.l + c.c) * 0.5 - span * 0.14));
-      ctx.lineTo(x, y);
+      ctx.lineTo(x, mapY(bbLower[i]));
     }
     ctx.closePath();
     ctx.fillStyle = 'rgba(124, 92, 255, 0.13)';
@@ -439,17 +459,34 @@ export class ChartsSuite {
       ctx.fillStyle = col;
       ctx.fillRect(x - bw * 0.5, y1, bw, Math.max(1.5, y2 - y1));
 
-      // Volume
       const vh = (c.v / maxV) * volH;
       ctx.fillStyle = up ? 'rgba(66, 245, 155, 0.35)' : 'rgba(255, 58, 115, 0.35)';
       ctx.fillRect(x - bw * 0.5, priceH + volH - vh, bw, vh);
     });
 
-    // EMA9 & VWAP overlays
+    // Real cumulative VWAP over loaded 5M window
+    let cumPV = 0;
+    let cumV = 0;
+    ctx.beginPath();
+    candles.forEach((c, i) => {
+      const typical = (c.h + c.l + c.c) / 3;
+      const vol = Math.max(1e-6, c.v);
+      cumPV += typical * vol;
+      cumV += vol;
+      const vwap = cumPV / cumV;
+      const x = padL + (i + 0.5) * stepX;
+      const y = mapY(vwap);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = 'rgba(66, 245, 155, 0.78)';
+    ctx.lineWidth = 1.05;
+    ctx.stroke();
+
+    // Real EMA9 (alpha = 2 / (9 + 1) = 0.2)
     let ema = candles[0].c;
     ctx.beginPath();
     candles.forEach((c, i) => {
-      ema = ema * 0.78 + c.c * 0.22;
+      ema = ema * 0.8 + c.c * 0.2;
       const x = padL + (i + 0.5) * stepX;
       const y = mapY(ema);
       if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
@@ -458,7 +495,7 @@ export class ChartsSuite {
     ctx.lineWidth = 1.1;
     ctx.stroke();
 
-    // Current price dashed line & red pill on Y axis
+    // Current price dashed line & pill on Y axis
     const lastC = candles[candles.length - 1].c;
     const ly = mapY(lastC);
     ctx.strokeStyle = 'rgba(255, 58, 115, 0.5)';
@@ -470,33 +507,58 @@ export class ChartsSuite {
     ctx.fillRect(w - padR + 2, ly - 6, padR - 4, 12);
     ctx.fillStyle = '#ffffff';
     ctx.font = '700 7.5px "JetBrains Mono", monospace';
-    ctx.fillText(lastC.toFixed(0), w - padR + 5, ly + 3);
+    ctx.fillText(lastC >= 1000 ? lastC.toFixed(0) : lastC.toFixed(2), w - padR + 5, ly + 3);
 
-    // Mini RSI strip at bottom
+    // Real 14-period Wilder RSI strip at bottom
+    const rsiVals = [50];
+    let avgGain = 0;
+    let avgLoss = 0;
+    for (let i = 1; i < candles.length; i++) {
+      const diff = candles[i].c - candles[i - 1].c;
+      const gain = diff > 0 ? diff : 0;
+      const loss = diff < 0 ? -diff : 0;
+      if (i <= 14) {
+        avgGain += gain / 14;
+        avgLoss += loss / 14;
+      } else {
+        avgGain = (avgGain * 13 + gain) / 14;
+        avgLoss = (avgLoss * 13 + loss) / 14;
+      }
+      const rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
+      const rsi = avgLoss === 0 && avgGain === 0 ? 50 : 100 - 100 / (1 + rs);
+      rsiVals.push(rsi);
+    }
+
     ctx.strokeStyle = 'rgba(114, 134, 198, 0.16)';
     ctx.beginPath(); ctx.moveTo(padL, rsiTop); ctx.lineTo(w - padR, rsiTop); ctx.stroke();
     ctx.beginPath();
-    candles.forEach((c, i) => {
+    rsiVals.forEach((rsi, i) => {
       const x = padL + (i + 0.5) * stepX;
-      const rsiNorm = 0.5 + Math.sin(i * 0.38) * 0.28 + ((c.c - c.o) / 35) * 0.2;
-      const y = rsiTop + (1 - Math.max(0.05, Math.min(0.95, rsiNorm))) * rsiH;
+      const y = rsiTop + (1 - Math.max(0.02, Math.min(0.98, rsi / 100))) * rsiH;
       if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     });
     ctx.strokeStyle = '#8b74ff';
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.fillStyle = '#687399';
+    const latestRsi = rsiVals[rsiVals.length - 1];
+    ctx.fillStyle = '#8b98c4';
     ctx.font = '7px "JetBrains Mono", monospace';
-    ctx.fillText('RSI 14', padL + 2, rsiTop + 8);
+    ctx.fillText(`RSI14 ${latestRsi.toFixed(0)}`, padL + 2, rsiTop + 8);
   }
 
-  // 6. ORDERBOOK / INVENTORY HORIZONTAL BARS
+  // 6. ORDERBOOK / INVENTORY HORIZONTAL BARS (LIVE BINANCE L2 DEPTH)
   drawOrderbook(eng) {
     const p = prepCanvas(this.cv.orderbook);
     if (!p) return;
     const { ctx, w, h } = p;
     const levels = eng.orderbookLevels;
-    const padL = 36, padR = 32, padT = 3, padB = 3;
+    if (!levels || !levels.length) {
+      ctx.fillStyle = '#687399';
+      ctx.font = '9px "JetBrains Mono", monospace';
+      ctx.fillText('LOADING L2 BOOK...', 8, h * 0.5);
+      return;
+    }
+    const padL = 50, padR = 42, padT = 3, padB = 3;
     const rowH = (h - padT - padB) / levels.length;
     const barMaxW = Math.max(20, w - padL - padR);
 
@@ -508,28 +570,27 @@ export class ChartsSuite {
 
       // Price label
       ctx.fillStyle = '#7c87ab';
-      ctx.fillText(String(lv.price), 2, by + bh - 1);
+      ctx.fillText(Math.round(lv.price).toLocaleString('en-US'), 2, by + bh - 1);
 
       // Bar background
       ctx.fillStyle = 'rgba(114, 134, 198, 0.08)';
       ctx.fillRect(padL, by, barMaxW, bh);
 
-      // Ask segment (amber/red) + Bid segment (green)
-      const askW = lv.ask * barMaxW * 0.55;
-      const bidW = lv.bid * barMaxW * 0.92;
-      ctx.fillStyle = lv.delta >= 0 ? '#42f59b' : '#f5b942';
-      ctx.fillRect(padL, by, bidW, bh);
-      ctx.fillStyle = 'rgba(255, 47, 110, 0.78)';
-      ctx.fillRect(padL, by, Math.min(askW, bidW * 0.45), bh);
+      // Bid (green) or Ask (red) depth bar
+      const isBid = lv.delta >= 0;
+      const mag = isBid ? lv.bid : lv.ask;
+      const barW = Math.max(2, mag * barMaxW * 0.94);
+      ctx.fillStyle = isBid ? 'rgba(66, 245, 155, 0.78)' : 'rgba(255, 47, 110, 0.78)';
+      ctx.fillRect(padL, by, barW, bh);
 
-      // Delta readout on right
-      ctx.fillStyle = lv.delta >= 0 ? '#42f59b' : '#ff5b8a';
-      const dStr = `${lv.delta >= 0 ? '+' : ''}${lv.delta}`;
+      // Net BTC depth on right
+      ctx.fillStyle = isBid ? '#42f59b' : '#ff5b8a';
+      const dStr = `${lv.delta >= 0 ? '+' : ''}${lv.delta.toFixed(2)}`;
       ctx.fillText(dStr, w - padR + 4, by + bh - 1);
     });
   }
 
-  // 7. BOOK-IMPLIED σ vs MODEL REALIZED σ (4 ASSETS + RIGHT IV-RV GAUGE)
+  // 7. EWMA FAST σ vs REALIZED 5M σ (4 ASSETS + RIGHT IV-RV GAUGE)
   drawVolDivergence(eng) {
     const p = prepCanvas(this.cv.volDiv);
     if (!p) return;
@@ -538,6 +599,11 @@ export class ChartsSuite {
     const padL = 26, gaugeW = 64, padR = 6, padT = 3, padB = 4;
     const cw = Math.max(40, w - padL - gaugeW - padR);
     const rowH = (h - padT - padB) / assets.length;
+
+    const maxVol = Math.max(
+      0.35,
+      ...assets.flatMap((a) => [...a.iv, ...a.rv])
+    );
 
     assets.forEach((a, idx) => {
       const y0 = padT + idx * rowH;
@@ -552,9 +618,9 @@ export class ChartsSuite {
       ctx.strokeStyle = 'rgba(114, 134, 198, 0.11)';
       ctx.beginPath(); ctx.moveTo(padL, y0 + rh); ctx.lineTo(padL + cw, y0 + rh); ctx.stroke();
 
-      const mapY = (v) => y0 + rh - Math.min(1, v / 0.62) * (rh - 2);
+      const mapY = (v) => y0 + rh - Math.min(1, v / (maxVol * 1.1)) * (rh - 2);
 
-      // Shaded disagreement between IV and RV
+      // Shaded disagreement between fast σ and realized σ
       for (let i = 1; i < a.iv.length; i++) {
         const x1 = padL + ((i - 1) / (a.iv.length - 1)) * cw;
         const x2 = padL + (i / (a.iv.length - 1)) * cw;
@@ -569,7 +635,7 @@ export class ChartsSuite {
         ctx.fill();
       }
 
-      // IV line (crimson-pink)
+      // Fast / Implied proxy line (crimson-pink)
       ctx.beginPath();
       a.iv.forEach((v, i) => {
         const x = padL + (i / (a.iv.length - 1)) * cw;
@@ -580,7 +646,7 @@ export class ChartsSuite {
       ctx.lineWidth = 1.05;
       ctx.stroke();
 
-      // RV line (cyan-emerald)
+      // Realized 5M σ line (cyan-emerald)
       ctx.beginPath();
       a.rv.forEach((v, i) => {
         const x = padL + (i / (a.rv.length - 1)) * cw;
@@ -591,7 +657,7 @@ export class ChartsSuite {
       ctx.lineWidth = 1.05;
       ctx.stroke();
 
-      // Right-side IV - RV micro z-bar gauge
+      // Right-side z-bar gauge
       const gx = padL + cw + 10;
       const gw = gaugeW - 14;
       const gMid = gx + gw * 0.5;

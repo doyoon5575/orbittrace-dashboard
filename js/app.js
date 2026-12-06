@@ -14,6 +14,8 @@ const torus = new NeuralTorusRenderer(
 
 // DOM Element Refs
 const el = {
+  hdrSession: document.getElementById('hdr-session'),
+  hdrFeedStatus: document.getElementById('hdr-feed-status'),
   hdrBtcMark: document.getElementById('hdr-btc-mark'),
   hdrSideRatio: document.getElementById('hdr-side-ratio'),
   hdrFairUp: document.getElementById('hdr-fair-up'),
@@ -59,13 +61,16 @@ const el = {
 
   tradesList: document.getElementById('trades-list'),
   candleOhlc: document.getElementById('candle-ohlc'),
+  quantRegime: document.getElementById('quant-regime'),
 
   statMarkets: document.getElementById('stat-markets'),
   statWr: document.getElementById('stat-wr'),
   statCusumS: document.getElementById('stat-cusum-s'),
 
   profBtcMark: document.getElementById('prof-btc-mark'),
+  profSpotLabel: document.getElementById('prof-spot-label'),
   profSpotIdx: document.getElementById('prof-spot-idx'),
+  profBinWidth: document.getElementById('prof-bin-width'),
   profBasis: document.getElementById('prof-basis'),
   occupancyBars: document.getElementById('occupancy-bars'),
   tickTableBody: document.getElementById('tick-table-body'),
@@ -81,32 +86,51 @@ function fmtMoney(v) {
   return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+function fmtSpot(asset, price) {
+  if (!price) return '--';
+  if (asset === 'BTC') return '$' + Math.round(price).toLocaleString('en-US');
+  if (asset === 'ETH') return '$' + price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (asset === 'SOL') return '$' + price.toFixed(2);
+  return '$' + price.toFixed(4);
+}
+
 function initTickers() {
-  const topItems = [
-    '<span class="tk-red">SIGNAL FLIPPED</span>',
-    'NO SELL INTO THIN BOOK',
-    '<span class="tk-amber">UNDERLYING TURNS</span>',
-    'ETH 15M 1:45PM-2:00PM',
-    '<span class="tk-hot">SPOT +$51 VS REF</span>',
-    'UP EDGE GONE',
-    '<span class="tk-hot">FAIR P CROSSES ASK +3.4¢</span>',
-    'BTC 5M DYNAMIC HEDGE LOCKED',
-    'SOL 5M UP SWEEP 114 SH @ 54.7¢',
-    '<span class="tk-amber">VOLATILITY HARVESTING ACTIVE</span>',
-  ];
-  const topHtml = topItems.join(' <span class="tk-sep">·</span> ');
-  el.topTicker.innerHTML = `${topHtml} <span class="tk-sep">·</span> ${topHtml}`;
+  const topBlock = `
+    <span data-tk-asset="BTC">BTC $-- (--)</span> <span class="tk-sep">·</span>
+    <span data-tk-asset="ETH">ETH $-- (--)</span> <span class="tk-sep">·</span>
+    <span data-tk-asset="SOL">SOL $-- (--)</span> <span class="tk-sep">·</span>
+    <span data-tk-asset="SUI">SUI $-- (--)</span> <span class="tk-sep">·</span>
+    <span class="tk-amber">BINANCE SPOT + OKX CROSS-VENUE FEED</span> <span class="tk-sep">·</span>
+    <span class="tk-red">SIGNAL FLIPPED (SIM BOT)</span> <span class="tk-sep">·</span>
+    <span>KST (UTC+9) REALTIME CLOCK</span> <span class="tk-sep">·</span>
+    <span class="tk-hot">FAIR P CROSSES ASK +3.4¢ (SIM)</span>
+  `;
+  el.topTicker.innerHTML = `${topBlock} <span class="tk-sep">·</span> ${topBlock}`;
 
   const botItems = [
-    `<strong>EDGE</strong> · PnL <span class="st-green">+${fmtMoney(eng.allTimePnl)}</span>`,
+    `<strong>dykspe_bot</strong> · SIM PnL <span class="st-green">+${fmtMoney(eng.allTimePnl)}</span>`,
     `WIN RATE <span class="st-green">${eng.winRate.toFixed(1)}%</span>`,
-    'BTC / ETH / SOL / SUI · 5M + 15M UP / DOWN',
-    'FAST EXTERNAL SPOT / PERP FEED',
-    'FAIR P = DISTANCE-TO-REF MODEL · NO SELL INTO THIN BOOK',
-    'DYNAMIC INVENTORY FLIP · ZERO LATENCY CO-LOCATED FEED',
+    'BTC / ETH / SOL / SUI · LIVE BINANCE + OKX SPOT FEED',
+    'KST (ASIA/SEOUL UTC+9) REALTIME SESSION',
+    'STRATEGY SIGNALS: SIMULATED PAPER MODEL · REAL MARKET CHARTS',
   ];
   const botHtml = botItems.join(' <span>·</span> ');
   el.botStatus.innerHTML = `${botHtml} <span>·</span> ${botHtml}`;
+}
+
+function updateLiveTickerNodes() {
+  for (const asset of ['BTC', 'ETH', 'SOL', 'SUI']) {
+    const info = eng.livePrices[asset];
+    if (!info || !info.price) continue;
+    const ch = info.change24h || 0;
+    const sign = ch >= 0 ? '+' : '';
+    const txt = `${asset} ${fmtSpot(asset, info.price)} (${sign}${ch.toFixed(2)}%)`;
+    const cls = ch >= 0 ? 'tk-hot' : 'tk-red';
+    el.topTicker.querySelectorAll(`[data-tk-asset="${asset}"]`).forEach((node) => {
+      node.textContent = txt;
+      node.className = cls;
+    });
+  }
 }
 
 function renderTrades() {
@@ -156,12 +180,21 @@ function renderTrades() {
 }
 
 function renderBtcProfile() {
-  el.profBtcMark.textContent = `$${eng.btcMark.toLocaleString('en-US')}`;
-  el.profSpotIdx.textContent = `$${eng.btcSpot.toLocaleString('en-US')}`;
-  const basis = eng.btcMark - eng.btcSpot;
-  el.profBasis.textContent = `MARK - SPOT ${basis >= 0 ? '+' : '-'}$${Math.abs(basis)}`;
+  el.profBtcMark.textContent = eng.btcMark
+    ? `$${Math.round(eng.btcMark).toLocaleString('en-US')}`
+    : '$--';
+  el.profSpotLabel.textContent = `SPOT INDEX (${eng.crossVenue})`;
+  el.profSpotIdx.textContent = eng.btcSpot
+    ? `$${Math.round(eng.btcSpot).toLocaleString('en-US')}`
+    : '$--';
+  el.profBinWidth.textContent = `BIN WIDTH $${eng.binWidth}`;
 
-  const maxOcc = Math.max(...eng.priceBins.map(b => b.occ), 1);
+  if (eng.btcMark && eng.btcSpot) {
+    const basis = eng.btcMark - eng.btcSpot;
+    el.profBasis.textContent = `MARK - SPOT ${basis >= 0 ? '+' : '-'}$${Math.abs(basis).toFixed(2)}`;
+  }
+
+  const maxOcc = Math.max(...eng.priceBins.map((b) => b.occ), 1);
   el.occupancyBars.innerHTML = eng.priceBins.map((b) => {
     const pctW = Math.round((b.occ / maxOcc) * 100);
     return `
@@ -173,17 +206,18 @@ function renderBtcProfile() {
     `;
   }).join('');
 
-  el.tickTableBody.innerHTML = eng.tickHistory.map((t) => `
-    <div class="tick-row">
-      <span>${t.elapsed}</span>
-      <span class="${t.tick > 0 ? 'green' : 'red'}">${t.tick > 0 ? '+1' : '-1'}</span>
-      <span>$${t.mark.toLocaleString('en-US')}</span>
-    </div>
-  `).join('');
+  el.tickTableBody.innerHTML = eng.tickHistory.length
+    ? eng.tickHistory.map((t) => `
+        <div class="tick-row">
+          <span>${t.elapsed}</span>
+          <span class="${t.tick > 0 ? 'green' : 'red'}">${t.tick > 0 ? '+1' : '-1'}</span>
+          <span>$${t.mark.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</span>
+        </div>
+      `).join('')
+    : '<div class="tick-row"><span>--</span><span>--</span><span>WAITING LIVE TICKS</span></div>';
 }
 
 function heatColor(v) {
-  // Matches warm amber/cream/slate palette in video
   if (v > 0.85) return '#fff1c9';
   if (v > 0.68) return '#f5b856';
   if (v > 0.50) return '#b98249';
@@ -206,16 +240,35 @@ function renderHeatmap() {
   }).join('');
 }
 
+function syncClockAndFeedStatus() {
+  const now = new Date();
+  el.hdrSession.textContent = eng.formatSessionDate(now);
+  el.hdrClock.textContent = eng.formatClock(now);
+
+  el.hdrFeedStatus.textContent = eng.feedStatus;
+  if (eng.feedStatus === 'LIVE WS' || eng.feedStatus === 'LIVE REST') {
+    el.hdrFeedStatus.className = 'pill-feed is-live';
+  } else if (eng.feedStatus === 'SIM FALLBACK') {
+    el.hdrFeedStatus.className = 'pill-feed is-fallback';
+  } else {
+    el.hdrFeedStatus.className = 'pill-feed';
+  }
+}
+
 function syncHudMetrics() {
+  syncClockAndFeedStatus();
+  updateLiveTickerNodes();
+
   // Header
-  el.hdrBtcMark.textContent = `$${eng.btcMark.toLocaleString('en-US')}`;
+  el.hdrBtcMark.textContent = eng.btcMark
+    ? `$${Math.round(eng.btcMark).toLocaleString('en-US')}`
+    : '$--';
   el.hdrSideRatio.textContent = `${eng.sideRatio.toFixed(2)}%`;
   el.hdrFairUp.textContent = `${eng.fairUpCents}¢`;
   el.hdrDirectional.textContent = `${eng.directional.toFixed(2)}%`;
-  el.hdrClock.textContent = eng.formatClock();
   el.hdrWrBadge.textContent = `${eng.winRate.toFixed(1)}%`;
 
-  // Wallet
+  // Wallet (Simulated Bot)
   el.walletPnl.textContent = `+${fmtMoney(eng.allTimePnl)}`;
   el.walletTph.textContent = eng.tradesPerHr.toFixed(1);
   el.walletWr.textContent = `${eng.winRate.toFixed(1)}%`;
@@ -252,10 +305,13 @@ function syncHudMetrics() {
   el.tbhLine2.textContent =
     `INVENTORY UP ${sc.invUp} · DN ${sc.invDn} SH | MATCHED ${sc.matched} | HOLD : RE-CHECK`;
 
-  // Candles OHLC readout
-  const lc = eng.candles[eng.candles.length - 1];
-  el.candleOhlc.textContent =
-    `O ${lc.o.toFixed(0)} H ${lc.h.toFixed(0)} L ${lc.l.toFixed(0)} C ${lc.c.toFixed(0)}`;
+  // Candles OHLC readout (Live Binance BTC/USDT 5M)
+  if (eng.candles.length > 0) {
+    const lc = eng.candles[eng.candles.length - 1];
+    el.candleOhlc.textContent =
+      `O ${lc.o.toFixed(0)} H ${lc.h.toFixed(0)} L ${lc.l.toFixed(0)} C ${lc.c.toFixed(0)}`;
+  }
+  el.quantRegime.textContent = `REGIME: ${eng.volRegime}`;
 
   // Edge Sig stats
   el.statMarkets.textContent = String(eng.marketsCount);
@@ -281,6 +337,11 @@ eng.onTradeAdded = (trade) => {
 };
 
 eng.onDiscreteTick = () => {
+  syncHudMetrics();
+  charts.renderAll(eng);
+};
+
+eng.onMarketData = () => {
   syncHudMetrics();
   charts.renderAll(eng);
 };
@@ -314,6 +375,7 @@ function loop(ts) {
   const dt = Math.min(0.06, (ts - lastTs) / 1000);
   lastTs = ts;
   eng.step(dt);
+  syncClockAndFeedStatus();
   const spinDeg = torus.render(dt, eng.paused, eng.speed);
   el.torusSpin.textContent = `SPIN ${spinDeg.toFixed(1)}° · AXIS LOCK`;
   requestAnimationFrame(loop);

@@ -21,6 +21,7 @@
             <span class="dot-live"></span>
             <span>HFT DIRECTIONAL + DYNAMIC HEDGE · UP - DOWN</span>
             <span class="pill-purple">CRYPTO 5M / 15M · BTC ETH SOL SUI</span>
+            <span class="pill-feed" id="hdr-feed-status">CONNECTING...</span>
           </div>
           <div class="brand-title-row">
             <h1 class="brand-title"><span class="brand-accent">dykspe_bot</span> <span class="slash">//</span> POLYMARKET BOT</h1>
@@ -31,12 +32,12 @@
 
       <div class="header-metrics">
         <div class="hm-item">
-          <span class="hm-label">SESSION</span>
-          <span class="hm-value dim-bright" id="hdr-session">24 NOV 2026</span>
+          <span class="hm-label">SESSION (KST)</span>
+          <span class="hm-value dim-bright" id="hdr-session">-- --- ----</span>
         </div>
         <div class="hm-item">
-          <span class="hm-label">BTC <span class="tag-green">MARK</span></span>
-          <span class="hm-value" id="hdr-btc-mark">$60,668</span>
+          <span class="hm-label">BTC <span class="tag-green">LIVE</span></span>
+          <span class="hm-value" id="hdr-btc-mark">$--</span>
         </div>
         <div class="hm-item">
           <span class="hm-label">SIDE RATIO</span>
@@ -51,7 +52,7 @@
           <span class="hm-value" id="hdr-directional">63.67%</span>
         </div>
         <div class="hm-item clock-col">
-          <div class="hm-clock" id="hdr-clock">13:08:14 EET</div>
+          <div class="hm-clock" id="hdr-clock">--:--:-- KST</div>
           <div class="hm-winrate-row">
             <span class="badge-red-mini" id="hdr-winrate-badge">61.4%</span>
             <span class="hm-label">WIN RATE</span>
@@ -81,7 +82,7 @@
           <div class="panel-header">
             <span class="ph-title"><span class="ph-dot"></span> WALLET · 0X7A9F···4E21C0</span>
             <span class="ph-meta-dim">0x7a9f···4e21c0 · dykspe_bot</span>
-            <span class="pill-live-purple">LIVE</span>
+            <span class="pill-live-purple">SIM BOT</span>
           </div>
 
           <div class="wallet-hero">
@@ -270,8 +271,8 @@
           <!-- LIVE TRADES -->
           <div class="panel panel-trades" id="panel-trades">
             <div class="panel-header">
-              <span class="ph-title"><span class="ph-dot green"></span> LIVE TRADES · CRYPTO 5M / 15M · UP / DOWN</span>
-              <span class="ph-meta-dim" id="trades-count-meta">FILL STREAM · AUTO-MATCH</span>
+              <span class="ph-title"><span class="ph-dot green"></span> STRATEGY STREAM · CRYPTO 5M / 15M · UP / DOWN</span>
+              <span class="ph-meta-dim" id="trades-count-meta">SIM PAPER · LIVE SPOT REF</span>
             </div>
             <div class="trades-list" id="trades-list"></div>
           </div>
@@ -279,14 +280,14 @@
           <!-- QUANT METRICS · INVENTORY & HEDGE -->
           <div class="panel panel-quant">
             <div class="panel-header">
-              <span class="ph-title"><span class="ph-dot"></span> QUANT METRICS · INVENTORY &amp; HEDGE</span>
-              <span class="ph-meta-dim">5M SPOT/PERP MICROSTRUCTURE · IV VS RV</span>
+              <span class="ph-title"><span class="ph-dot"></span> QUANT METRICS · LIVE BINANCE FEED</span>
+              <span class="ph-meta-dim">5M SPOT MICROSTRUCTURE · EWMA vs REALIZED σ</span>
             </div>
             <div class="quant-top-grid">
               <div class="quant-candle-wrap">
                 <div class="micro-bar-header">
-                  <span class="bright">BTC/USD · 5M</span>
-                  <span id="candle-ohlc" class="dim">O 60,674.00 H 60,732.00 L 60,631.00 C 60,668.00</span>
+                  <span class="bright">BTC/USDT · 5M</span>
+                  <span id="candle-ohlc" class="dim">O -- H -- L -- C --</span>
                   <span class="green">VWAP</span>
                   <span class="amber">EMA9</span>
                 </div>
@@ -294,7 +295,7 @@
               </div>
               <div class="quant-book-wrap">
                 <div class="micro-bar-header">
-                  <span>BOOK DEPTH / INVENTORY</span>
+                  <span>L2 ORDERBOOK · BINANCE</span>
                   <span class="green">BID/ASK</span>
                 </div>
                 <div class="canvas-fill-wrap"><canvas id="cv-orderbook"></canvas></div>
@@ -303,9 +304,9 @@
 
             <div class="quant-vol-section">
               <div class="micro-bar-header">
-                <span>BOOK-IMPLIED σ vs MODEL (REALIZED) σ · % PER 5M · BUYS WHERE THEY DISAGREE</span>
-                <span class="amber">REGIME: CHOP</span>
-                <span>IV - RV</span>
+                <span>FAST EWMA σ vs REALIZED 5M σ · % PER 5M · LIVE BINANCE KLINES</span>
+                <span class="amber" id="quant-regime">REGIME: CHOP</span>
+                <span>EWMA - RV</span>
               </div>
               <div class="quant-vol-canvas-wrap">
                 <canvas id="cv-vol-divergence"></canvas>
@@ -380,35 +381,35 @@
         <div class="panel panel-btc-profile">
           <div class="panel-header">
             <span class="ph-title"><span class="ph-dot"></span> BTC PROFILE · TIME AT PRICE</span>
-            <span class="live-amber">● LIVE</span>
+            <span class="live-amber" id="prof-live-tag">● LIVE</span>
           </div>
           <div class="btc-price-duo">
             <div>
-              <div class="bpd-label">BTC MARK</div>
-              <div class="bpd-val blue" id="prof-btc-mark">$60,669</div>
+              <div class="bpd-label">BTC MARK (BINANCE)</div>
+              <div class="bpd-val blue" id="prof-btc-mark">$--</div>
             </div>
             <div class="right-align">
-              <div class="bpd-label">SPOT INDEX</div>
-              <div class="bpd-val" id="prof-spot-idx">$60,695</div>
+              <div class="bpd-label" id="prof-spot-label">SPOT INDEX (OKX)</div>
+              <div class="bpd-val" id="prof-spot-idx">$--</div>
             </div>
           </div>
 
           <div class="bpd-subhead">
-            <span>QUOTE OCCUPANCY / PRICE BINS</span>
-            <span>5M WINDOW</span>
+            <span>TRADE OCCUPANCY / PRICE BINS</span>
+            <span>LIVE TICKS</span>
           </div>
           <div class="occupancy-bars" id="occupancy-bars"></div>
 
           <div class="tick-table-head">
-            <span>ELAPSED</span>
+            <span>ΔTIME</span>
             <span>TICK</span>
             <span>MARK USD</span>
           </div>
           <div class="tick-table-body" id="tick-table-body"></div>
 
           <div class="btc-prof-footer">
-            <span>BIN WIDTH $5</span>
-            <span class="amber" id="prof-basis">MARK - SPOT -$26</span>
+            <span id="prof-bin-width">BIN WIDTH $25</span>
+            <span class="amber" id="prof-basis">MARK - SPOT $0.00</span>
           </div>
         </div>
 

@@ -137,6 +137,29 @@ body::before {
   font-weight: 600;
 }
 
+.pill-feed {
+  padding: 0 5px;
+  border-radius: 2px;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  background: rgba(245, 185, 66, 0.16);
+  border: 1px solid rgba(245, 185, 66, 0.45);
+  color: var(--amber);
+}
+
+.pill-feed.is-live {
+  background: rgba(66, 245, 155, 0.16);
+  border-color: rgba(66, 245, 155, 0.45);
+  color: var(--green);
+}
+
+.pill-feed.is-fallback {
+  background: rgba(255, 47, 110, 0.16);
+  border-color: rgba(255, 47, 110, 0.45);
+  color: #ff6e99;
+}
+
 .brand-title {
   font-size: 15px;
   font-weight: 700;

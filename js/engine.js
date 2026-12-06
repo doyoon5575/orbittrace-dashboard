@@ -1,11 +1,12 @@
-// Synchronized HFT Polymarket quantitative simulation engine
+// Hybrid Real-Time Market Data + Polymarket Quantitative Strategy Simulation Engine
+import { LiveMarketFeed } from './live-feed.js';
 
 const MARKETS = [
   { sym: 'ETH 15M', asset: 'ETH', basePrice: 3142, tf: '15M' },
-  { sym: 'BTC 15M', asset: 'BTC', basePrice: 60668, tf: '15M' },
+  { sym: 'BTC 15M', asset: 'BTC', basePrice: 98000, tf: '15M' },
   { sym: 'ETH 5M', asset: 'ETH', basePrice: 3142, tf: '5M' },
   { sym: 'SOL 5M', asset: 'SOL', basePrice: 184.2, tf: '5M' },
-  { sym: 'BTC 5M', asset: 'BTC', basePrice: 60668, tf: '5M' },
+  { sym: 'BTC 5M', asset: 'BTC', basePrice: 98000, tf: '5M' },
   { sym: 'SUI 15M', asset: 'SUI', basePrice: 3.45, tf: '15M' },
 ];
 
@@ -23,6 +24,21 @@ const EDGE_NOTES_DOWN = [
   'residual hedge · cheap DOWN fill',
 ];
 
+const KST_TIME_FMT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Seoul',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
+const KST_DATE_FMT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Seoul',
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+});
+
 function rand(min, max) {
   return min + Math.random() * (max - min);
 }
@@ -38,15 +54,81 @@ function gaussRand() {
   return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
 }
 
+function chooseBinWidth(candles) {
+  if (!candles || candles.length === 0) return 25;
+  let minP = Infinity;
+  let maxP = -Infinity;
+  for (const c of candles) {
+    if (c.l < minP) minP = c.l;
+    if (c.h > maxP) maxP = c.h;
+  }
+  const span = Math.max(20, maxP - minP);
+  const raw = span / 8;
+  if (raw <= 8) return 5;
+  if (raw <= 18) return 10;
+  if (raw <= 38) return 25;
+  if (raw <= 75) return 50;
+  if (raw <= 160) return 100;
+  return 250;
+}
+
+function computeVolSeriesFromKlines(klines) {
+  if (!klines || klines.length < 6) return null;
+  const returns = [];
+  const parkinson = [];
+  for (let i = 1; i < klines.length; i++) {
+    const prevC = klines[i - 1].c;
+    const cur = klines[i];
+    const retPct = prevC > 0 ? Math.log(cur.c / prevC) * 100 : 0; // % per 5m
+    returns.push(retPct);
+    const hl = cur.l > 0 ? Math.log(cur.h / cur.l) * 100 : 0;
+    // Parkinson 5m std proxy in %
+    parkinson.push(hl / (2 * Math.sqrt(Math.log(2))));
+  }
+
+  const rv = [];
+  const iv = [];
+  let ewma = Math.abs(returns[0]) || 0.15;
+  for (let i = 0; i < returns.length; i++) {
+    const winStart = Math.max(0, i - 11);
+    const slice = returns.slice(winStart, i + 1);
+    const mean = slice.reduce((s, x) => s + x, 0) / slice.length;
+    const variance = slice.reduce((s, x) => s + (x - mean) ** 2, 0) / Math.max(1, slice.length);
+    const std = Math.sqrt(variance);
+    ewma = ewma * 0.72 + Math.max(std, parkinson[i] * 0.85) * 0.28;
+    rv.push(clamp(std, 0.02, 2.5));
+    iv.push(clamp(ewma * 1.08, 0.03, 2.8));
+  }
+
+  const lastIv = iv[iv.length - 1] || 0.2;
+  const lastRv = rv[rv.length - 1] || 0.18;
+  const z = clamp((lastIv - lastRv) / Math.max(0.03, lastRv * 0.5), -2.5, 2.5);
+  return { iv, rv, z };
+}
+
 export class QuantEngine {
   constructor() {
     this.paused = false;
     this.speed = 1;
     this.elapsedSec = 0;
-    this.clockSec = 13 * 3600 + 8 * 60 + 14; // 13:08:14 EET
     this.tradeIdSeq = 46248;
 
-    // Core KPI state (matching video baseline)
+    // Live feed state
+    this.feedStatus = 'CONNECTING';
+    this.crossVenue = 'OKX';
+    this.liveMsgCount = 0;
+    this.lastLiveAt = 0;
+    this.volRegime = 'CHOP';
+
+    // Real-time spot tickers (populated by Binance API; null until first tick)
+    this.livePrices = {
+      BTC: { price: null, change24h: 0 },
+      ETH: { price: null, change24h: 0 },
+      SOL: { price: null, change24h: 0 },
+      SUI: { price: null, change24h: 0 },
+    };
+
+    // Core KPI state (dykspe_bot baseline)
     this.allTimePnl = 318450.00;
     this.sessionPeak = 127.74;
     this.sessionTrough = 0.0;
@@ -62,28 +144,13 @@ export class QuantEngine {
     this.cheapSet = 0.8793;
     this.marketsCount = 648;
 
-    // BTC price & profile
-    this.btcMark = 60668;
-    this.btcSpot = 60695;
-    this.priceBins = [
-      { price: 60728, occ: 10.6 },
-      { price: 60718, occ: 23.2 },
-      { price: 60707, occ: 7.1 },
-      { price: 60698, occ: 8.8 },
-      { price: 60692, occ: 9.2 },
-      { price: 60688, occ: 7.8 },
-      { price: 60678, occ: 13.8 },
-      { price: 60667, occ: 19.5 },
-    ];
-    this.tickHistory = [
-      { elapsed: '00:05.13', tick: -1, mark: 60668 },
-      { elapsed: '00:04.88', tick: -1, mark: 60670 },
-      { elapsed: '00:03.93', tick: -1, mark: 60671 },
-      { elapsed: '00:02.99', tick: -1, mark: 60672 },
-      { elapsed: '00:02.18', tick: -1, mark: 60673 },
-      { elapsed: '00:01.21', tick: -1, mark: 60674 },
-      { elapsed: '00:00.28', tick: +1, mark: 60675 },
-    ];
+    // BTC price & profile (updated by live feed)
+    this.btcMark = 0;
+    this.btcSpot = 0;
+    this.binWidth = 25;
+    this.priceBins = [];
+    this.tickHistory = [];
+    this._lastTickPerf = performance.now();
 
     // PnL Excursion series
     this.excursionCurve = [];
@@ -97,7 +164,7 @@ export class QuantEngine {
 
     // Model-Book Opportunities waveform (-1.3 to +1.3)
     this.modelWave = [];
-    this.modelMarkers = []; // { idx, side: 'UP'|'DOWN' }
+    this.modelMarkers = [];
     let mw = -0.15;
     for (let i = 0; i < 140; i++) {
       mw = clamp(mw * 0.86 + Math.sin(i * 0.14) * 0.28 + gaussRand() * 0.22, -1.25, 1.25);
@@ -116,7 +183,7 @@ export class QuantEngine {
     this.phaseNetValue = 205.74;
     this.phaseMaxResMkt = 'ETH 15M';
     this.phaseMaxResVal = 233.30;
-    this.phasePoint = { size: 0.42, skew: 0.28 }; // size 0..1, skew -1..+1
+    this.phasePoint = { size: 0.42, skew: 0.28 };
     this.phaseTrail = [];
     for (let i = 0; i < 36; i++) {
       const t = i / 35;
@@ -141,91 +208,68 @@ export class QuantEngine {
       matched: 0,
     };
 
-    // Live Trades initial rows (matching video look)
+    const initTimeStr = this.formatClock();
     this.trades = [
       {
         uid: 1, type: 'buy-up', label: 'BUY UP', mkt: 'ETH 15M', id: '#46244',
         price: 0.43, shares: 79, notional: 33.97,
         note: 'UP < fair · ask 0.43 · first leg',
-        meta: 'UP 79 / DN 0', time: '13:08:14 UTC', isNew: false,
+        meta: 'UP 79 / DN 0', time: initTimeStr, isNew: false,
       },
       {
         uid: 2, type: 'settled', label: 'SETTLED · DOWN WON', mkt: 'ETH 5M', id: '#46242',
         matchedText: 'MATCHED 411 SH = $411 · RESID 64 SH',
         pnl: 97.05,
         note: 'VWAP pairs $0.881 · matched gain +$49 · residual gain +$48',
-        meta: 'SETTLED', time: '13:08:09 UTC', isNew: false,
+        meta: 'SETTLED', time: initTimeStr, isNew: false,
       },
       {
         uid: 3, type: 'buy-down', label: 'BUY DOWN', mkt: 'BTC 15M', id: '#46240',
         price: 0.21, shares: 16, notional: 3.36,
         note: 'edge holds +2.8¢ · add to DOWN · series of fills',
-        meta: 'UP 309 / DN 5456 · VWAP 0.977', time: '13:08:05 UTC', isNew: false,
+        meta: 'UP 309 / DN 5456 · VWAP 0.977', time: initTimeStr, isNew: false,
       },
       {
         uid: 4, type: 'buy-up', label: 'BUY UP', mkt: 'ETH 5M', id: '#46242',
         price: 0.28, shares: 36, notional: 10.08,
         note: 'edge holds +2.3¢ · add to UP · series of fills',
-        meta: 'UP 311 / DN 495 · VWAP 0.881', time: '13:08:01 UTC', isNew: false,
+        meta: 'UP 311 / DN 495 · VWAP 0.881', time: initTimeStr, isNew: false,
       },
       {
-        uid: 5, type: 'buy-up', label: 'BUY UP', mkt: 'ETH 5M', id: '#46242',
+        uid: 5, type: 'buy-up', label: 'BUY UP', mkt: 'SOL 5M', id: '#46241',
         price: 0.32, shares: 14, notional: 4.48,
         note: 'edge holds +2.6¢ · add to UP · series of fills',
-        meta: 'UP 275 / DN 495 · VWAP 0.882', time: '13:07:56 UTC', isNew: false,
+        meta: 'UP 275 / DN 495 · VWAP 0.882', time: initTimeStr, isNew: false,
       },
       {
-        uid: 6, type: 'buy-down', label: 'BUY DOWN', mkt: 'BTC 15M', id: '#46240',
+        uid: 6, type: 'buy-down', label: 'BUY DOWN', mkt: 'SUI 15M', id: '#46239',
         price: 0.18, shares: 826, notional: 148.68,
         note: 'edge holds +2.5¢ · add to DOWN · series of fills',
-        meta: 'UP 309 / DN 5440 · VWAP 0.977', time: '13:07:50 UTC', isNew: false,
+        meta: 'UP 309 / DN 5440 · VWAP 0.977', time: initTimeStr, isNew: false,
       },
     ];
     this.tradeUidCounter = 10;
 
-    // BTC/USD 5M Candlesticks
+    // Initial placeholder candles until Binance klines resolve (typically <300ms)
     this.candles = [];
-    let p = 60635;
-    for (let i = 0; i < 42; i++) {
-      const o = p;
-      const delta = gaussRand() * 14 + (i > 16 && i < 24 ? 7 : -0.8);
-      const c = clamp(o + delta, 60580, 60760);
-      const h = Math.max(o, c) + rand(3, 18);
-      const l = Math.min(o, c) - rand(3, 16);
-      const v = rand(18, 95) * (Math.abs(c - o) > 15 ? 1.8 : 1.0);
-      this.candles.push({ o, h, l, c, v });
-      p = c;
-    }
-    this.candles[this.candles.length - 1].c = this.btcMark;
+    this.orderbookLevels = [];
 
-    // Orderbook horizontal bars (10 levels)
-    this.orderbookLevels = [
-      { price: 60725, bid: 0.22, ask: 0.12, delta: +48 },
-      { price: 60715, bid: 0.72, ask: 0.18, delta: +194 },
-      { price: 60705, bid: 0.92, ask: 0.26, delta: +281 },
-      { price: 60695, bid: 0.34, ask: 0.54, delta: -62 },
-      { price: 60685, bid: 0.41, ask: 0.22, delta: +89 },
-      { price: 60675, bid: 0.19, ask: 0.38, delta: -55 },
-      { price: 60665, bid: 0.28, ask: 0.16, delta: +41 },
-      { price: 60655, bid: 0.12, ask: 0.08, delta: +17 },
-    ];
-
-    // IV vs RV 4 assets (BTC, ETH, SOL, SUI)
+    // IV vs RV 4 assets (BTC, ETH, SOL, SUI) - replaced on bootstrap
     this.volAssets = ['BTC', 'ETH', 'SOL', 'SUI'].map((sym, idx) => {
       const iv = [];
       const rv = [];
       let a = 0.22 + idx * 0.04;
       let b = 0.18 + idx * 0.03;
-      for (let i = 0; i < 90; i++) {
-        a = clamp(a + Math.sin(i * 0.12 + idx) * 0.025 + gaussRand() * 0.015, 0.05, 0.55);
-        b = clamp(b + Math.cos(i * 0.09 + idx * 1.3) * 0.02 + gaussRand() * 0.012, 0.05, 0.52);
+      for (let i = 0; i < 40; i++) {
+        a = clamp(a + Math.sin(i * 0.18 + idx) * 0.02, 0.05, 0.65);
+        b = clamp(b + Math.cos(i * 0.14 + idx * 1.3) * 0.015, 0.04, 0.60);
         iv.push(a);
         rv.push(b);
       }
-      return { sym, iv, rv, z: rand(-1.2, 1.4) };
+      return { sym, iv, rv, z: 0 };
     });
 
-    // Edge Significance Data
+    // Edge Significance Data (simulated strategy backtest/telemetry)
     this.hedgeCurve = [];
     this.dirCurve = [];
     this.ddCurve = [];
@@ -246,7 +290,6 @@ export class QuantEngine {
       this.cusumSeries.push(cs);
     }
 
-    // Bootstrap histogram bins (36 bins from -0.25 to +0.75)
     this.bootBins = [];
     for (let i = 0; i < 36; i++) {
       const x = -0.22 + (i / 35) * 0.94;
@@ -254,21 +297,224 @@ export class QuantEngine {
       this.bootBins.push({ x, h: density });
     }
 
-    // Fill Arrival Heatmap (6 rows x 22 cols)
-    this.heatmapRows = ['BTC UP', 'BTC DN', 'ETH UP', 'ETH DN', 'MATCH', 'RESID'];
+    this.heatmapRows = ['BTC UP', 'BTC DN', 'ETH UP', 'ETH DN', 'SOL/SUI', 'RESID'];
     this.heatmap = this.heatmapRows.map(() =>
-      Array.from({ length: 22 }, () => Math.random() < 0.28 ? rand(0.55, 1.0) : rand(0.05, 0.48))
+      Array.from({ length: 22 }, () => (Math.random() < 0.28 ? rand(0.55, 1.0) : rand(0.05, 0.48)))
     );
 
-    // Sub-timers for discrete events
     this._accFast = 0;
     this._accTrade = 0;
     this._accHeatmap = 0;
     this._accSec = 0;
 
-    // Event hooks
     this.onTradeAdded = null;
     this.onDiscreteTick = null;
+    this.onMarketData = null;
+
+    this._initLiveFeed();
+  }
+
+  _initLiveFeed() {
+    this.feed = new LiveMarketFeed({
+      onStatusChange: (status) => {
+        this.feedStatus = status;
+        if (this.onMarketData) this.onMarketData();
+      },
+      onBootstrap: ({ tickers, klinesByAsset, depth }) => {
+        if (tickers) {
+          for (const [asset, info] of Object.entries(tickers)) {
+            if (this.livePrices[asset]) {
+              this.livePrices[asset] = {
+                price: info.price,
+                change24h: info.change24h,
+              };
+            }
+          }
+          if (tickers.BTC?.price) {
+            this.btcMark = tickers.BTC.price;
+            if (!this.btcSpot) this.btcSpot = tickers.BTC.price;
+          }
+        }
+
+        if (klinesByAsset?.BTC?.length) {
+          this.candles = klinesByAsset.BTC;
+          const last = this.candles[this.candles.length - 1];
+          if (!this.btcMark) this.btcMark = last.c;
+          if (!this.btcSpot) this.btcSpot = last.c;
+          this._rebuildPriceBins(this.btcMark);
+        }
+
+        if (klinesByAsset) {
+          this.volAssets = ['BTC', 'ETH', 'SOL', 'SUI'].map((sym, idx) => {
+            const parsed = computeVolSeriesFromKlines(klinesByAsset[sym]);
+            return parsed ? { sym, ...parsed } : this.volAssets[idx];
+          });
+          this._updateVolRegime();
+        }
+
+        if (depth) {
+          this._applyDepth(depth);
+        }
+
+        this.lastLiveAt = this.feed.lastLiveAt;
+        if (this.onMarketData) this.onMarketData();
+      },
+      onTrade: ({ asset, price, prevPrice, change24h }) => {
+        if (this.livePrices[asset]) {
+          this.livePrices[asset].price = price;
+          if (Number.isFinite(change24h)) {
+            this.livePrices[asset].change24h = change24h;
+          }
+        }
+        this.liveMsgCount = this.feed.msgCount;
+        this.lastLiveAt = this.feed.lastLiveAt;
+
+        if (asset === 'BTC') {
+          this.btcMark = price;
+          if (!this.btcSpot) this.btcSpot = price;
+
+          // Update BTC price bin occupancy on real trades
+          this._recordBtcPriceOccupancy(price);
+
+          // Record real price-change ticks in tickHistory
+          const delta = price - prevPrice;
+          if (Math.abs(delta) >= 0.01) {
+            const nowPerf = performance.now();
+            const dtSec = Math.max(0.01, (nowPerf - this._lastTickPerf) / 1000);
+            this._lastTickPerf = nowPerf;
+            this.tickHistory.unshift({
+              elapsed: `${dtSec.toFixed(2)}s`,
+              tick: delta > 0 ? 1 : -1,
+              mark: price,
+            });
+            if (this.tickHistory.length > 7) this.tickHistory.pop();
+          }
+        }
+      },
+      onKline: (kline) => {
+        if (!this.candles.length) {
+          this.candles = [kline];
+        } else {
+          const last = this.candles[this.candles.length - 1];
+          if (kline.t === last.t) {
+            this.candles[this.candles.length - 1] = {
+              t: kline.t,
+              o: kline.o,
+              h: kline.h,
+              l: kline.l,
+              c: kline.c,
+              v: kline.v,
+            };
+          } else if (kline.t > last.t) {
+            this.candles.push({
+              t: kline.t,
+              o: kline.o,
+              h: kline.h,
+              l: kline.l,
+              c: kline.c,
+              v: kline.v,
+            });
+            if (this.candles.length > 42) this.candles.shift();
+            // Recompute BTC volatility on new 5M bar
+            const btcVol = computeVolSeriesFromKlines(this.candles);
+            if (btcVol && this.volAssets[0]) {
+              this.volAssets[0] = { sym: 'BTC', ...btcVol };
+              this._updateVolRegime();
+            }
+          }
+        }
+      },
+      onDepth: (depth) => {
+        this._applyDepth(depth);
+      },
+      onCrossSpot: ({ price, venue }) => {
+        this.btcSpot = price;
+        this.crossVenue = venue;
+      },
+    });
+
+    this.feed.start();
+  }
+
+  _updateVolRegime() {
+    const btcVol = this.volAssets[0];
+    if (!btcVol || !btcVol.rv.length) return;
+    const latestRv = btcVol.rv[btcVol.rv.length - 1];
+    const latestIv = btcVol.iv[btcVol.iv.length - 1];
+    if (latestRv >= 0.35 || latestIv >= 0.42) {
+      this.volRegime = 'HIGH VOL';
+    } else if (Math.abs(btcVol.z) >= 0.85) {
+      this.volRegime = 'TREND';
+    } else {
+      this.volRegime = 'CHOP';
+    }
+  }
+
+  _rebuildPriceBins(centerPrice) {
+    if (!centerPrice) return;
+    const bw = chooseBinWidth(this.candles);
+    this.binWidth = bw;
+    const centerSnap = Math.round(centerPrice / bw) * bw;
+    const bins = [];
+    for (let i = 3; i >= -4; i--) {
+      const p = centerSnap + i * bw;
+      // Seed initial weights gently around center so bars aren't empty before live ticks accrue
+      const dist = Math.abs(i);
+      bins.push({ price: p, occ: Math.max(4, 22 - dist * 4) });
+    }
+    const sum = bins.reduce((s, b) => s + b.occ, 0);
+    bins.forEach((b) => { b.occ = (b.occ / sum) * 100; });
+    this.priceBins = bins;
+  }
+
+  _recordBtcPriceOccupancy(price) {
+    if (!this.priceBins.length) {
+      this._rebuildPriceBins(price);
+      return;
+    }
+    const topP = this.priceBins[0].price;
+    const botP = this.priceBins[this.priceBins.length - 1].price;
+    if (price > topP + this.binWidth || price < botP - this.binWidth) {
+      this._rebuildPriceBins(price);
+    }
+    const activeBin = this.priceBins.reduce((best, b) =>
+      Math.abs(b.price - price) < Math.abs(best.price - price) ? b : best
+    );
+    activeBin.occ = clamp(activeBin.occ + 1.4, 2, 48);
+    const sumOcc = this.priceBins.reduce((s, b) => s + b.occ, 0);
+    this.priceBins.forEach((b) => { b.occ = (b.occ / sumOcc) * 100; });
+  }
+
+  _applyDepth(depth) {
+    const bids = (depth.bids || []).slice(0, 8).map(([p, q]) => [Number(p), Number(q)]);
+    const asks = (depth.asks || []).slice(0, 8).map(([p, q]) => [Number(p), Number(q)]);
+    if (!bids.length && !asks.length) return;
+
+    // Pair top 4 asks (descending) + top 4 bids (descending) into 8 price-sorted depth rows
+    const topAsks = asks.slice(0, 4).reverse(); // highest ask down to best ask
+    const topBids = bids.slice(0, 4);           // best bid down to lower bid
+    const rawRows = [
+      ...topAsks.map(([price, askQty]) => ({ price, bidQty: 0, askQty })),
+      ...topBids.map(([price, bidQty]) => ({ price, bidQty, askQty: 0 })),
+    ];
+
+    const maxQty = Math.max(
+      0.01,
+      ...rawRows.map((r) => Math.max(r.bidQty, r.askQty))
+    );
+
+    this.orderbookLevels = rawRows.map((r) => {
+      const bid = clamp(r.bidQty / maxQty, 0.02, 0.98);
+      const ask = clamp(r.askQty / maxQty, 0.02, 0.98);
+      // Net imbalance in BTC (positive for bid depth, negative for ask depth)
+      const netBtc = r.bidQty - r.askQty;
+      return {
+        price: r.price,
+        bid,
+        ask,
+        delta: Number(netBtc.toFixed(2)),
+      };
+    });
   }
 
   step(dtRaw) {
@@ -280,27 +526,26 @@ export class QuantEngine {
     this._accHeatmap += dt;
     this._accSec += dt;
 
-    // 1-second clock & countdown tick
+    // 1-second real KST countdown tick
     if (this._accSec >= 1.0) {
       this._accSec -= 1.0;
-      this.clockSec = (this.clockSec + 1) % 86400;
       this.torusScan.countdown = this.torusScan.countdown > 12 ? this.torusScan.countdown - 1 : 899;
     }
 
-    // Fast market microstructure tick (~6 Hz)
+    // Fast UI/strategy tick (~6 Hz)
     if (this._accFast >= 0.16) {
       this._accFast = 0;
-      this._tickMicrostructure();
+      this._tickStrategyState();
       if (this.onDiscreteTick) this.onDiscreteTick();
     }
 
-    // Trade arrival tick (~1.1 - 1.6s)
+    // Simulated strategy signal/fill stream (~1.1 - 1.6s)
     if (this._accTrade >= 1.15) {
       this._accTrade = rand(-0.25, 0.25);
       this._emitTrade();
     }
 
-    // Heatmap shift (~1.4s)
+    // Heatmap shift (~1.45s)
     if (this._accHeatmap >= 1.45) {
       this._accHeatmap = 0;
       for (let r = 0; r < this.heatmap.length; r++) {
@@ -311,65 +556,39 @@ export class QuantEngine {
     }
   }
 
-  _tickMicrostructure() {
-    // BTC mark jitter
-    const move = Math.random() < 0.5 ? -1 : 1;
-    const stepSize = Math.random() < 0.72 ? 1 : 2;
-    this.btcMark = clamp(this.btcMark + move * stepSize, 60610, 60740);
-    this.btcSpot = this.btcMark + Math.round(24 + Math.sin(this.elapsedSec * 0.4) * 5);
-
-    // Update last candle
-    const lastC = this.candles[this.candles.length - 1];
-    lastC.c = this.btcMark;
-    lastC.h = Math.max(lastC.h, this.btcMark + rand(0, 3));
-    lastC.l = Math.min(lastC.l, this.btcMark - rand(0, 3));
-    lastC.v = Math.min(160, lastC.v + rand(0.5, 2.2));
-    if (Math.random() < 0.045) {
-      this.candles.shift();
-      this.candles.push({ o: this.btcMark, h: this.btcMark + 3, l: this.btcMark - 3, c: this.btcMark, v: 12 });
+  _tickStrategyState() {
+    // Only use synthetic price fallback if external APIs are unreachable
+    if (this.feedStatus === 'SIM FALLBACK' && this.btcMark > 0) {
+      const move = Math.random() < 0.5 ? -1 : 1;
+      this.btcMark = Math.max(1000, this.btcMark + move * 2);
+      this.btcSpot = this.btcMark;
     }
 
-    // Update tick table
-    const mm = String(Math.floor((this.elapsedSec % 3600) / 60)).padStart(2, '0');
-    const ss = (this.elapsedSec % 60).toFixed(2).padStart(5, '0');
-    this.tickHistory.unshift({
-      elapsed: `${mm}:${ss}`,
-      tick: move,
-      mark: this.btcMark,
-    });
-    if (this.tickHistory.length > 7) this.tickHistory.pop();
-
-    // Update price bin occupancy slightly
-    const activeBin = this.priceBins.reduce((best, b) =>
-      Math.abs(b.price - this.btcMark) < Math.abs(best.price - this.btcMark) ? b : best
-    );
-    activeBin.occ = clamp(activeBin.occ + 0.3, 4, 34);
-    const sumOcc = this.priceBins.reduce((s, b) => s + b.occ, 0);
-    this.priceBins.forEach(b => { b.occ = (b.occ / sumOcc) * 100; });
-
-    // Model-Book Opportunities wave shift
+    // Model-Book Opportunities wave modulated by real BTC 24h momentum if available
+    const btcChange = this.livePrices.BTC?.change24h || 0;
+    const bias = clamp(btcChange * 0.04, -0.3, 0.3);
     const prevW = this.modelWave[this.modelWave.length - 1];
     const nextW = clamp(
-      prevW * 0.84 + Math.sin(this.elapsedSec * 1.4) * 0.25 + gaussRand() * 0.21,
+      prevW * 0.84 + Math.sin(this.elapsedSec * 1.4) * 0.24 + bias + gaussRand() * 0.19,
       -1.25,
       1.25
     );
     this.modelWave.shift();
     this.modelWave.push(nextW);
-    this.modelMarkers.forEach(m => { m.idx -= 1; });
-    this.modelMarkers = this.modelMarkers.filter(m => m.idx >= 2);
+    this.modelMarkers.forEach((m) => { m.idx -= 1; });
+    this.modelMarkers = this.modelMarkers.filter((m) => m.idx >= 2);
     if (nextW > 0.78 && Math.random() < 0.35) {
       this.modelMarkers.push({ idx: this.modelWave.length - 1, side: 'DOWN' });
     } else if (nextW < -0.74 && Math.random() < 0.35) {
       this.modelMarkers.push({ idx: this.modelWave.length - 1, side: 'UP' });
     }
 
-    // Fair up & side ratio gentle drift
-    this.fairUpCents = Math.round(clamp(this.fairUpCents + gaussRand() * 0.9, 28, 79));
+    // Fair up & ask curve drift
+    this.fairUpCents = Math.round(clamp(50 + btcChange * 3.2 + gaussRand() * 1.4, 24, 82));
     this.askSharePrice = Number(clamp(this.askSharePrice + gaussRand() * 0.35, 42.1, 67.8).toFixed(1));
     this.askLandingNorm = clamp(0.32 + (this.askSharePrice - 40) / 36, 0.28, 0.86);
 
-    // Phase portrait animated evolution (switches smoothly between UP and DOWN like in video!)
+    // Phase portrait animated evolution
     const phaseAngle = this.elapsedSec * 0.42;
     const targetSkew = Math.sin(phaseAngle) * 0.72 + Math.cos(phaseAngle * 1.7) * 0.18;
     const targetSize = clamp(0.35 + Math.abs(Math.sin(phaseAngle * 0.85)) * 0.56, 0.14, 0.94);
@@ -380,24 +599,6 @@ export class QuantEngine {
 
     this.phaseNetSide = this.phasePoint.skew >= 0 ? 'UP' : 'DOWN';
     this.phaseNetValue = Number((Math.abs(this.phasePoint.skew) * this.phasePoint.size * 1680 + 42).toFixed(2));
-
-    // Orderbook jitter
-    for (const lv of this.orderbookLevels) {
-      lv.bid = clamp(lv.bid + gaussRand() * 0.04, 0.05, 0.98);
-      lv.ask = clamp(lv.ask + gaussRand() * 0.035, 0.04, 0.88);
-      lv.delta = Math.round((lv.bid - lv.ask) * 340);
-    }
-
-    // IV vs RV drift
-    for (const va of this.volAssets) {
-      const li = va.iv[va.iv.length - 1];
-      const lr = va.rv[va.rv.length - 1];
-      va.iv.shift();
-      va.rv.shift();
-      va.iv.push(clamp(li + gaussRand() * 0.014, 0.06, 0.56));
-      va.rv.push(clamp(lr + gaussRand() * 0.011, 0.05, 0.52));
-      va.z = clamp((va.iv[va.iv.length - 1] - va.rv[va.rv.length - 1]) * 8.5, -2.5, 2.5);
-    }
 
     // Subtle CUSUM heartbeat
     if (Math.random() < 0.25) {
@@ -412,12 +613,15 @@ export class QuantEngine {
   _emitTrade() {
     const mktObj = MARKETS[Math.floor(Math.random() * MARKETS.length)];
     const roll = Math.random();
-    const tStr = this.formatClock().replace(' EET', ' UTC');
-    let trade;
+    const tStr = this.formatClock();
+    const liveSpot = this.livePrices[mktObj.asset]?.price;
+    const spotRef = liveSpot
+      ? `spot $${liveSpot >= 100 ? liveSpot.toLocaleString('en-US', { maximumFractionDigits: 1 }) : liveSpot.toFixed(3)}`
+      : null;
 
+    let trade;
     if (roll < 0.24) {
-      // SETTLED trade — boosts ALL-TIME PNL!
-      const wonSide = Math.random() < 0.54 ? 'UP' : 'DOWN';
+      const wonSide = Math.random() < 0.61 ? 'UP' : 'DOWN';
       const pnlDelta = Number(rand(8.4, 34.8).toFixed(2));
       this.allTimePnl = Number((this.allTimePnl + pnlDelta).toFixed(2));
       this.sessionPnl += pnlDelta;
@@ -429,7 +633,6 @@ export class QuantEngine {
       this.excursionBars.shift();
       this.excursionBars.push(Math.min(20, pnlDelta * 0.55));
 
-      // Update Hedge vs Directional curve
       const lh = this.hedgeCurve[this.hedgeCurve.length - 1];
       const ld = this.dirCurve[this.dirCurve.length - 1];
       this.hedgeCurve.shift();
@@ -447,13 +650,12 @@ export class QuantEngine {
         id: `#${this.tradeIdSeq - Math.floor(rand(1, 4))}`,
         matchedText: `MATCHED ${matchedSh} SH = $${matchedSh} · RESID ${residSh} SH`,
         pnl: pnlDelta,
-        note: `VWAP pairs $0.${Math.floor(rand(865, 912))} · matched gain +$${Math.round(pnlDelta * 0.55)} · residual gain +$${Math.round(pnlDelta * 0.45)}`,
-        meta: 'SETTLED',
+        note: `VWAP pairs $0.${Math.floor(rand(865, 912))} · matched +$${Math.round(pnlDelta * 0.55)} · resid +$${Math.round(pnlDelta * 0.45)}`,
+        meta: 'SIM SETTLED',
         time: tStr,
         isNew: true,
       };
     } else {
-      // BUY UP or BUY DOWN
       const isUp = roll < 0.63;
       const price = Number(rand(0.18, 0.62).toFixed(2));
       const shares = Math.round(rand(14, 320));
@@ -461,7 +663,6 @@ export class QuantEngine {
       const edgeCents = Number(rand(1.8, 5.8).toFixed(1));
       const idNum = ++this.tradeIdSeq;
 
-      // Small live mark-to-market bump on PnL for fluid counter movement like video
       const mtm = Number(rand(1.15, 7.85).toFixed(2));
       this.allTimePnl = Number((this.allTimePnl + mtm).toFixed(2));
 
@@ -469,7 +670,6 @@ export class QuantEngine {
       this.directional = Number((100 - this.sideRatio).toFixed(2));
       this.tradesPerHr = Number(clamp(this.tradesPerHr + rand(-0.3, 0.3), 80.5, 88.5).toFixed(1));
 
-      // Update Torus HUD with latest active signal
       this.torusScan = {
         mkt: mktObj.sym,
         side: isUp ? 'UP' : 'DOWN',
@@ -484,13 +684,16 @@ export class QuantEngine {
         matched: Math.round(rand(0, 88)),
       };
 
-      // Update Ask Curve market occasionally
       if (Math.random() < 0.45) {
         this.askMarket = `${mktObj.sym} ${isUp ? 'UP' : 'DOWN'}`;
       }
 
       const upSh = Math.round(rand(80, 420));
       const dnSh = Math.round(rand(40, 980));
+      const baseNote = isUp
+        ? EDGE_NOTES_UP[Math.floor(Math.random() * EDGE_NOTES_UP.length)]
+        : EDGE_NOTES_DOWN[Math.floor(Math.random() * EDGE_NOTES_DOWN.length)];
+
       trade = {
         uid: ++this.tradeUidCounter,
         type: isUp ? 'buy-up' : 'buy-down',
@@ -500,26 +703,25 @@ export class QuantEngine {
         price,
         shares,
         notional,
-        note: isUp
-          ? EDGE_NOTES_UP[Math.floor(Math.random() * EDGE_NOTES_UP.length)]
-          : EDGE_NOTES_DOWN[Math.floor(Math.random() * EDGE_NOTES_DOWN.length)],
-        meta: `UP ${upSh} / DN ${dnSh} · VWAP 0.${Math.floor(rand(871, 978))}`,
+        note: spotRef ? `${baseNote} (${spotRef})` : baseNote,
+        meta: `UP ${upSh} / DN ${dnSh} · SIM`,
         time: tStr,
         isNew: true,
       };
     }
 
-    this.trades.forEach(t => { t.isNew = false; });
+    this.trades.forEach((t) => { t.isNew = false; });
     this.trades.unshift(trade);
     if (this.trades.length > 6) this.trades.pop();
 
     if (this.onTradeAdded) this.onTradeAdded(trade);
   }
 
-  formatClock() {
-    const h = String(Math.floor(this.clockSec / 3600) % 24).padStart(2, '0');
-    const m = String(Math.floor((this.clockSec % 3600) / 60)).padStart(2, '0');
-    const s = String(this.clockSec % 60).padStart(2, '0');
-    return `${h}:${m}:${s} EET`;
+  formatClock(date = new Date()) {
+    return `${KST_TIME_FMT.format(date)} KST`;
+  }
+
+  formatSessionDate(date = new Date()) {
+    return KST_DATE_FMT.format(date).toUpperCase();
   }
 }
